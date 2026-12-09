@@ -1,0 +1,30 @@
+# Local secrets, exchange files, reports and runtime state
+/.local/
+data.md
+data(1).md
+.env
+.env.*
+*.env
+*.env.*
+!.env.example
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.log
+*.log.*
+logs/
+
+# Development artifacts
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+node_modules/
+*.tmp
+*.zip

@@ -1,0 +1,10 @@
+{
+  "synthetic": true,
+  "description": "Synthetic contract examples, not a saved account response or proof of live compatibility.",
+  "warehouses": [{"id": 1, "name": "Synthetic warehouse", "deliveryType": 1}],
+  "catalog": {
+    "cards": [{"nmID": 11, "sizes": [{"chrtID": 101, "skus": ["0000000000001", "0000000000002"]}]}],
+    "cursor": {"total": 1}
+  },
+  "stocks": {"stocks": [{"chrtId": 101, "amount": 2}]}
+}

@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "files": [
+    {"path": "docs/source/brief.md", "original_name": "ЗАДАНИЕ.md", "sha256": "dfd37158cf8f7b3bc93830a9b3d4ab895901ce6c29d6b7e7765d5666b21ae345"},
+    {"path": "tests/fixtures/source/stocks.csv", "original_name": "stocks.csv", "sha256": "f85bda9c559490fe3732b55eddc9bca56c60a7371988e18595a14abee5b4411b"}
+  ]
+}
