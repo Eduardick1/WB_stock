@@ -1,0 +1,40 @@
+{
+  "name": "wb-fbs-stock-sync",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=26.3.0 <27"
+  },
+  "bin": {
+    "wb-stock-sync": "dist/src/main.js"
+  },
+  "scripts": {
+    "build": "tsc && node scripts/copy-assets.mjs",
+    "typecheck": "tsc --noEmit",
+    "prestart": "npm run build",
+    "start": "node dist/src/main.js serve",
+    "presync": "npm run build",
+    "sync": "node dist/src/main.js sync",
+    "db:migrate": "npm run build && node dist/src/main.js migrate",
+    "test": "npm run build && node --test \"dist/tests/*.test.js\"",
+    "smoke": "npm run build && node --test dist/tests/lifecycle.test.js",
+    "check:project": "npm run build && node dist/src/diagnostics/check-project.js",
+    "check:contract": "npm run build && node dist/src/diagnostics/check-contract.js",
+    "simulator": "npm run build && node dist/src/diagnostics/wb-simulator.js",
+    "audit:csv": "npm run build && node dist/src/diagnostics/audit-csv.js",
+    "check:fluid": "npm run build && node dist/src/diagnostics/check-fluid.js"
+  },
+  "dependencies": {
+    "better-sqlite3": "13.2.0",
+    "csv-parse": "7.0.3",
+    "fastify": "5.12.8",
+    "pino": "10.4.0"
+  },
+  "devDependencies": {
+    "@types/better-sqlite3": "9.6.0",
+    "@types/node": "26.6.11",
+    "playwright-core": "1.65.2",
+    "typescript": "7.0.2"
+  }
+}

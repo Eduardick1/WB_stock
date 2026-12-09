@@ -1,0 +1,25 @@
+import type { Audit, Catalog, ImportOutcome, Issue, Observation, PublishedSource, RunMode, RunReport, Snapshot, SourceInfo, StockBatch, Target, WarehouseInfo, WriteAttempt } from '../domain/model.js';
+
+export interface SourceReader { read(path: string, signal: AbortSignal, manifestPath?: string): Promise<Snapshot>; }
+export interface WbReader {
+  readWarehouses(signal: AbortSignal): Promise<WarehouseInfo[]>;
+  readCatalog(signal: AbortSignal): Promise<Catalog>;
+  readStocks(warehouse: number, ids: readonly number[], signal: AbortSignal): Promise<Observation[]>;
+}
+export interface WbWriter { writeBatch(batch: StockBatch, signal: AbortSignal): Promise<WriteAttempt>; }
+export interface StateStore {
+  createRun(run: RunReport): void;
+  saveRun(run: RunReport): void;
+  saveSnapshot(snapshot: Snapshot): void;
+  beginImport(runId: string): void;
+  saveImport(runId: string, snapshot: Snapshot, mode: RunMode, signal: AbortSignal): Promise<ImportOutcome>;
+  rejectImport(runId: string, code: string, audit: Audit | null, source: SourceInfo | null): Promise<void>;
+  loadPublishedSource(): PublishedSource | null;
+  savePlan(runId: string, targets: readonly Target[], issues: readonly Issue[], signal: AbortSignal): Promise<void>;
+  loadCatalog(): Catalog | null;
+  saveCatalog(catalog: Catalog, signal: AbortSignal): Promise<void>;
+  listRuns(limit: number, offset?: number): RunReport[];
+  listIssues(runId: string, limit: number, offset?: number): Issue[];
+  recoverInterrupted(now: string): number;
+  close(): void;
+}

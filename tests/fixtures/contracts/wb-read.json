@@ -1,7 +1,10 @@
 {
   "synthetic": true,
   "description": "Synthetic contract examples, not a saved account response or proof of live compatibility.",
-  "warehouses": [{"id": 1, "name": "Synthetic warehouse", "deliveryType": 1}],
+  "checkedAt": "2026-12-10",
+  "source": "https://dev.wildberries.ru/api/swagger/yaml/ru/02-items.yaml",
+  "sourceSha256": "de1bd2b77ecbd1024aa75dea207e35826011c91e12da39b10decc2226c65e405",
+  "warehouses": [{"id": 1, "name": "Synthetic warehouse", "deliveryType": 1, "isDeleting": false, "isProcessing": false}],
   "catalog": {
     "cards": [{"nmID": 11, "sizes": [{"chrtID": 101, "skus": ["0000000000001", "0000000000002"]}]}],
     "cursor": {"total": 1}

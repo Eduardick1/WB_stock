@@ -28,3 +28,7 @@ htmlcov/
 node_modules/
 *.tmp
 *.zip
+dist/
+coverage/
+*.tsbuildinfo
+*.sqlite3.lock
