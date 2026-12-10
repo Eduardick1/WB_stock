@@ -11,7 +11,8 @@ export interface SimFault {
   method: 'GET' | 'POST' | 'PUT'; path: string; status?: number; headers?: Record<string,string>;
   body?: unknown; raw?: string; drop?: boolean; hold?: boolean; apply?: boolean; ignoreWrite?: boolean; applyAfterRelease?: boolean; applyIds?: number[];
 }
-export interface SimRequest { method: string; path: string; body: unknown; authenticated: boolean; contentType: string | undefined; }
+export interface SimRequest { method: string; path: string; body: unknown; authenticated: boolean; contentType: string | undefined;
+  realAt:number;finishedRealAt?:number;logicalAt:number|null;status?:number;purpose:string|null;requestId:string|null; }
 export function catalogPages(catalog: Catalog): unknown[] {
   const pages: unknown[] = [];
   for (let i=0;i<catalog.sizes.length;i+=100) {
@@ -40,7 +41,8 @@ export function createWbSimulator(options: { token?: string; warehouses?: Wareho
   }
   const handler=async(request:import('fastify').FastifyRequest,reply:import('fastify').FastifyReply)=>{
     const path=request.url; const authenticated=request.headers.authorization === token;
-    requests.push({method:request.method,path,body:redact(request.body),authenticated,contentType:request.headers['content-type']});events.emit('request');
+    const record:SimRequest={method:request.method,path,body:redact(request.body),authenticated,contentType:request.headers['content-type'],realAt:Number(process.hrtime.bigint())/1e6,logicalAt:typeof request.headers['x-simulator-time']==='string'?Number(request.headers['x-simulator-time']):null,purpose:typeof request.headers['x-simulator-purpose']==='string'?request.headers['x-simulator-purpose']:null,requestId:typeof request.headers['x-simulator-request-id']==='string'?request.headers['x-simulator-request-id']:null};
+    requests.push(record);reply.raw.once('finish',()=>{record.status=reply.raw.statusCode;record.finishedRealAt=Number(process.hrtime.bigint())/1e6;});events.emit('request');
     options.logger?.debug({event:'sim_request',method:request.method,path,authenticated});
     if (!authenticated) return reply.code(401).send({code:'Unauthorized',message:'Synthetic token required'});
     const at=faults.findIndex(f=>f.method===request.method&&f.path===path);

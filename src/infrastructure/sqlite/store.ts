@@ -5,6 +5,7 @@ import { AppError, abortIfNeeded, isRecord, sourceInfo } from '../../domain/mode
 import type { Audit, Catalog, ImportOutcome, Issue, PublishedSource, RunMode, RunReport, Snapshot, SourceInfo, Target } from '../../domain/model.js';
 import { issue } from '../../domain/issues.js';
 import { migrate, MIGRATIONS } from './migrate.js';
+import type { SyncScope } from '../../domain/sync.js';
 
 export function parseRun(text: string): RunReport {
   let value: unknown; try { value = JSON.parse(text); } catch { throw new AppError('invalid_stored_run'); }
@@ -32,13 +33,15 @@ export class SqliteStore implements StateStore {
     this.db.prepare('INSERT OR IGNORE INTO snapshots VALUES (?,?,?,?,?)').run(snapshot.hash, snapshot.bytes, snapshot.rows, snapshot.observedAt, snapshot.fileModifiedAt);
   }
   beginImport(runId: string): void { this.db.prepare("INSERT INTO source_imports(run_id,outcome) VALUES (?,'reading')").run(runId); }
-  loadPublishedSource(): PublishedSource | null {
-    const row = this.db.prepare<[], { run_id: string; source_info: string; entries_import_id: string }>('SELECT i.run_id,i.source_info,i.entries_import_id FROM active_source a JOIN source_imports i ON i.run_id=a.import_id').get();
+  loadPublishedSource(scope?:SyncScope): PublishedSource | null {
+    // Unscoped diagnostic callers may inspect a single source, never choose among warehouses.
+    if(!scope){if(!this.db.prepare<[],{n:number}>('SELECT count(*) n FROM active_source').get()!.n)return null;const scopes=this.db.prepare<[],SyncScope>('SELECT account,warehouse FROM active_source LIMIT 2').all();if(scopes.length!==1)return null;scope=scopes[0]!;}
+    const row = this.db.prepare<[string,number], { run_id: string; source_info: string; entries_import_id: string }>('SELECT i.run_id,i.source_info,i.entries_import_id FROM active_source a JOIN source_imports i ON i.run_id=a.import_id WHERE a.account=? AND a.warehouse=?').get(scope.account,scope.warehouse);
     if (!row) return null;
     return { ...(JSON.parse(row.source_info) as SourceInfo), runId: row.run_id, entriesImportId: row.entries_import_id };
   }
-  loadPublishedSnapshot(): Snapshot | null {
-    const source=this.loadPublishedSource();if(!source || !source.hash || !source.fileModifiedAt)return null;
+  loadPublishedSnapshot(scope?:SyncScope): Snapshot | null {
+    const source=this.loadPublishedSource(scope);if(!source || !source.hash || !source.fileModifiedAt)return null;
     const record=this.db.prepare<[string],{audit_summary:string}>('SELECT audit_summary FROM source_imports WHERE run_id=?').get(source.runId);
     if(!record)return null;
     const audit=JSON.parse(record.audit_summary) as Audit & {partial?:boolean};
@@ -58,11 +61,12 @@ export class SqliteStore implements StateStore {
   private importSummary(audit: Audit): string {
     return JSON.stringify({ rows: audit.rows, uniqueBarcodes: audit.uniqueBarcodes, quantities: audit.quantities, candidates: audit.entries.length, partial: audit.issues.length > 0, duplicates: audit.duplicates,quarantinedBarcodes:audit.quarantinedBarcodes });
   }
-  async saveImport(id: string, snapshot: Snapshot, mode: RunMode, signal: AbortSignal): Promise<ImportOutcome> {
+  async saveImport(id: string, snapshot: Snapshot, mode: RunMode, signal: AbortSignal, scope?:SyncScope): Promise<ImportOutcome> {
+    if(!scope){const run=this.db.prepare<[string],{report:string}>('SELECT report FROM sync_runs WHERE id=?').get(id);scope=(run?JSON.parse(run.report) as RunReport:null)?.scope??{account:'',warehouse:0};}
     const manifest = snapshot.manifest;
     if (!manifest) throw new AppError('source_not_ready');
     const serialized = JSON.stringify(manifest);
-    const previous = this.db.prepare<[], { version: number; manifest: string }>('SELECT version,manifest FROM source_versions ORDER BY version DESC LIMIT 1').get();
+    const previous = this.db.prepare<[string,number], { version: number; manifest: string }>('SELECT version,manifest FROM source_versions WHERE account=? AND warehouse=? ORDER BY version DESC LIMIT 1').get(scope.account,scope.warehouse);
     if (previous && manifest.version < previous.version) throw new AppError('source_version_regression');
     if (previous && manifest.version === previous.version && previous.manifest !== serialized) throw new AppError('source_version_conflict');
     this.saveSnapshot(snapshot);
@@ -85,8 +89,8 @@ export class SqliteStore implements StateStore {
     const outcome = mode === 'normal' ? 'published' : 'preview';
     this.db.transaction(() => {
       if (mode === 'normal') {
-        this.db.prepare('INSERT INTO source_versions VALUES (?,?,?)').run(manifest.version, id, serialized);
-        this.db.prepare('INSERT INTO active_source VALUES (1,?) ON CONFLICT(singleton) DO UPDATE SET import_id=excluded.import_id').run(id);
+        this.db.prepare('INSERT INTO source_versions VALUES (?,?,?,?,?)').run(scope.account,scope.warehouse,manifest.version,id,serialized);
+        this.db.prepare('INSERT INTO active_source VALUES (?,?,?) ON CONFLICT(account,warehouse) DO UPDATE SET import_id=excluded.import_id').run(scope.account,scope.warehouse,id);
       }
       this.db.prepare('UPDATE source_imports SET outcome=? WHERE run_id=?').run(outcome, id);
     })();

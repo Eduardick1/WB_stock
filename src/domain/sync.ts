@@ -17,6 +17,7 @@ export interface SyncQueue {
   beginPut(claims: readonly QueueClaim[], now: number, maxAge: number): boolean;
   delivery(claims: readonly QueueClaim[], result: 'accepted' | 'unknown' | 'rejected' | 'deferred' | 'not_sent', failure: WbFailure | undefined, now: number, delay: number): void;
   observe(claim: QueueClaim, value: Observation | undefined, now: number, delay: number, afterPut: boolean): boolean;
+  observeBatch(items:readonly {claim:QueueClaim;value:Observation|undefined;delay:number}[],now:number,afterPut:boolean):number[];
   readFailed(claims: readonly QueueClaim[], failure: WbFailure, now: number, delay: number): void;
   summary(scope: SyncScope): QueueSummary;
   positions(scope: SyncScope, limit: number, offset?: number, unfinishedOnly?: boolean): QueuePosition[];

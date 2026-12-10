@@ -8,9 +8,9 @@ import { writeJson } from './infrastructure/safety.js';
 import { acquireOwnership } from './infrastructure/sqlite/ownership.js';
 import { SqliteStore } from './infrastructure/sqlite/store.js';
 
-async function main(): Promise<void> {
+export async function main(options:{args?:string[];createApp?:typeof createApplication;environ?:NodeJS.ProcessEnv;onReady?:(app:ReturnType<typeof createApplication>)=>Promise<void>}={}): Promise<void> {
   let args: ReturnType<typeof parseArgs>;
-  try { args = parseArgs({ allowPositionals: true, options: { once: { type: 'boolean' }, 'dry-run': { type: 'boolean' }, online: { type: 'boolean' }, 'env-file': { type: 'string' },'resume-auth':{type:'boolean'},'retry-position':{type:'string'} } }); }
+  try { args = parseArgs({ ...(options.args?{args:options.args}:{}),allowPositionals: true, options: { once: { type: 'boolean' }, 'dry-run': { type: 'boolean' }, online: { type: 'boolean' }, 'env-file': { type: 'string' },'resume-auth':{type:'boolean'},'retry-position':{type:'string'} } }); }
   catch { throw new AppError('invalid_cli_arguments'); }
   const command = args.positionals[0] ?? 'serve';
   if (!['serve', 'sync', 'migrate','reconcile'].includes(command) || args.positionals.length > 1) throw new AppError('invalid_cli_command');
@@ -19,13 +19,14 @@ async function main(): Promise<void> {
   const retryRaw=args.values['retry-position'];const retryPosition=typeof retryRaw==='string'&&/^[1-9][0-9]*$/.test(retryRaw)?Number(retryRaw):undefined;
   if(retryRaw!==undefined&&(!Number.isSafeInteger(retryPosition)||!retryPosition))throw new AppError('invalid_retry_position');
   const envFile = args.values['env-file'];
-  const settings = loadSettings({ ...(typeof envFile === 'string' ? { envFile } : {}), online: args.values['online'] === true, sourceRequired: command !== 'migrate' });
+  const settings = loadSettings({ ...(typeof envFile === 'string' ? { envFile } : {}),...(options.environ?{environ:options.environ}:{}), online: args.values['online'] === true, sourceRequired: command !== 'migrate' });
   if (command === 'migrate') {
     const release = acquireOwnership(settings.dbPath);
     try { const state = new SqliteStore(settings.dbPath); state.close(); writeJson({ status: 'ok', operation: 'migrate' }); } finally { release(); }
     return;
   }
-  const app = createApplication(args.values['dry-run']===true?{...settings,writesEnabled:false}:settings); let signalCode = 0;
+  const app = (options.createApp??createApplication)(args.values['dry-run']===true?{...settings,writesEnabled:false}:settings); let signalCode = 0;
+  try{await options.onReady?.(app);}catch(error){await app.close();throw error;}
   const stop = (signal: 'SIGINT' | 'SIGTERM') => {
     signalCode = signal === 'SIGINT' ? 130 : 143;
     void app.close().then(() => { process.exitCode = command === 'serve' ? 0 : signalCode; }).catch(() => { process.exitCode = 1; });
@@ -40,4 +41,4 @@ async function main(): Promise<void> {
     finally { await app.close(); process.removeListener('SIGINT', onInt); process.removeListener('SIGTERM', onTerm); }
   }
 }
-main().catch(error => { writeJson({ status: 'error', code: errorCode(error) }); process.exitCode = 1; });
+if(import.meta.main)main().catch(error => { writeJson({ status: 'error', code: errorCode(error) }); process.exitCode = 1; });

@@ -25,7 +25,12 @@
     "check:contract": "npm run build && node dist/src/diagnostics/check-contract.js",
     "simulator": "npm run build && node dist/src/diagnostics/wb-simulator.js",
     "audit:csv": "npm run build && node dist/src/diagnostics/audit-csv.js",
-    "check:fluid": "npm run build && node dist/src/diagnostics/check-fluid.js"
+    "check:fluid": "npm run build && node dist/src/diagnostics/check-fluid.js",
+    "generate:load": "npm run build && node dist/src/diagnostics/load-data.js",
+    "check:load": "npm run build && node dist/src/diagnostics/check-load.js",
+    "report:load": "npm run build && node dist/src/diagnostics/load-report.js",
+    "check:release": "npm run build && node dist/src/diagnostics/check-release.js",
+    "audit:repository": "node scripts/audit-repository.mjs"
   },
   "dependencies": {
     "better-sqlite3": "13.2.0",

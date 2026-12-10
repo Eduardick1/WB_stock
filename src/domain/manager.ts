@@ -13,6 +13,7 @@ export interface ManagerSnapshot {
   asOf:string;scope:SyncScope;canWriteWb:boolean;query:ManagerQuery;latestAttempt:RunReport|null;lastSuccess:RunReport|null;
   metrics:ManagerMetrics;publishedSource:PublishedSource|null;appliedSource:SourceEpoch|null;sourceAgeMs:number|null;sourceClockError:boolean;
   queue:QueueSummary;accountError:string|null;zero:{count:number;unknownAge:number;oldestSince:number|null;ageMs:number|null};
+  pending:{count:number;unknownAge:number;oldestSince:number|null;ageMs:number|null};
   positions:Page<ManagerPosition>;errors:Page<Issue>;runs:Page<RunReport>;legacy:boolean;
 }
 export interface LegacyStatus {canWriteWb:boolean;publishedSource:PublishedSource|null;runs:RunReport[];queue:QueueSummary;positions:import('./sync.js').QueuePosition[];}

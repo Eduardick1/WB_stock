@@ -12,7 +12,6 @@ export function buildPlan(audit: Audit, catalog: Catalog | null, warehouseId: nu
     const ids = aliases.get(barcode) ?? new Set<number>(); ids.add(size.chrtId); aliases.set(barcode, ids);
   }
   const amounts = new Map<number, Set<number>>();
-  const sourceLines = new Map<number, number[]>();
   const origins=new Map<number,Origin[]>();
   const quarantinedSizes = new Set<number>();
   for (const barcode of audit.quarantinedBarcodes) for (const id of aliases.get(barcode) ?? []) quarantinedSizes.add(id);
@@ -26,7 +25,6 @@ export function buildPlan(audit: Audit, catalog: Catalog | null, warehouseId: nu
     const id = ids.values().next().value;
     if (id === undefined) continue;
     const values = amounts.get(id) ?? new Set<number>(); values.add(entry.amount); amounts.set(id, values);
-    const lines = sourceLines.get(id) ?? []; for (const line of entry.lines) lines.push(line); sourceLines.set(id, lines);
     const refs=origins.get(id)??[];for(const line of entry.lines)refs.push({barcode:entry.barcode,line});origins.set(id,refs);
   }
   const current = new Map(observations.map(o => [o.chrtId, o.amount]));

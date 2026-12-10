@@ -1,4 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises';
+import { randomUUID } from 'node:crypto';
 import type { Logger } from 'pino';
 import { AppError, abortIfNeeded, isId, isRecord } from '../domain/model.js';
 import type { WbFailure } from '../domain/model.js';
@@ -32,9 +33,12 @@ export interface WbLimits { content: RateLimiter; marketplace: RateLimiter; }
 export interface WbClientOptions {
   transport?: typeof fetch; pause?: Sleep; now?: () => Date; clock?: () => number; limits?: WbLimits; logger?: Logger;
   maxReadAttempts?: number;
+  context?:()=>{runId:string|null;sourceVersion:number|null};
   semaphore?: RequestSemaphore;
   accountGate?: () => boolean;
   onFailure?: (failure:WbFailure) => void;
+  random?:()=>number;
+  timeout?:(milliseconds:number)=>{signal:AbortSignal;cancel:()=>void};
 }
 export class RequestSemaphore {
   private active=0;private waiters:{resolve:()=>void;reject:()=>void;signal:AbortSignal;abort:()=>void}[]=[];
@@ -114,23 +118,29 @@ export class WbHttp {
     const attempts=write?1:this.options.maxReadAttempts??5;
     for (let attempt = 0; attempt < attempts; attempt++) {
       const release=await this.options.semaphore?.acquire(signal);
+      let timeout:ReturnType<NonNullable<WbClientOptions['timeout']>>|undefined;
       try {
       if(this.options.accountGate && !this.options.accountGate())throw new AppError('account_paused');
       await limiter.acquire(signal); abortIfNeeded(signal);
       if(this.options.accountGate && !this.options.accountGate())throw new AppError('account_paused');
       if(beforeSend && !beforeSend())throw new AppError('superseded');
       let response: Response;
-      const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(this.settings.requestTimeoutMs)]);
+      timeout=this.options.timeout?.(this.settings.requestTimeoutMs);
+      const requestSignal = AbortSignal.any([signal, timeout?.signal??AbortSignal.timeout(this.settings.requestTimeoutMs)]);
+      const started=(this.options.clock??performance.now.bind(performance))();
+      const event={method,path,attempt:attempt+1,requestId:randomUUID(),...(this.options.context?.()??{runId:null,sourceVersion:null})};
+      const elapsed=()=>Math.max(0,(this.options.clock??performance.now.bind(performance))()-started);
       try {
-        this.options.logger?.debug({ event:'wb_request',method,path,attempt:attempt+1 });
+        this.options.logger?.info({ event:'wb_request',...event });
         response = await this.transport(this.settings.urls[category] + path, { method, redirect:'manual',
           headers:{ Authorization:this.token,'Content-Type':'application/json' }, ...(encoded === undefined ? {} : {body:encoded}),signal:requestSignal });
       } catch {
+        this.options.logger?.info({event:'wb_network_error',...event,durationMs:elapsed(),code:'network_error'});
         abortIfNeeded(signal);
         if (write || attempt === attempts-1) throw new WbHttpError({code:'network_error',kind:'temporary'});
         await this.pause(1000 * 2 ** attempt + Math.floor(Math.random()*250),signal); continue;
       }
-      this.options.logger?.debug({event:'wb_response',method,path,status:response.status,attempt:attempt+1});
+      this.options.logger?.info({event:'wb_response',...event,status:response.status,durationMs:elapsed()});
       if (response.status >= 400 && response.status < 500 && category === 'marketplace') limiter.penalize();
       if (response.status === (write ? 204 : 200)) {
         if (write) { await response.body?.cancel(); return undefined; }
@@ -146,7 +156,7 @@ export class WbHttp {
       let serverDelay = 0;
       try { if (status === 429 || status >= 500) serverDelay = retryDelay(response.headers,this.now()); }
       catch (error) { await response.body?.cancel();const failure:WbFailure={code:error instanceof AppError?error.code:'retry_delay_out_of_range',kind:status===429?'rate_limit':'temporary',status};this.options.onFailure?.(failure);throw new WbHttpError(failure); }
-      const wait = Math.max(serverDelay,1000 * 2 ** attempt) + Math.floor(Math.random()*250);
+      const wait = Math.max(serverDelay,1000 * 2 ** attempt) + Math.floor((this.options.random??Math.random)()*250);
       if (status === 429) limiter.cooldown(wait);
       const body = await jsonBody(response,requestSignal).catch(() => undefined);
       const failure: WbFailure = { code:'http_' + status,kind:status === 401 || status === 403 ? 'auth' : status === 429 ? 'rate_limit' : status >= 500 ? 'temporary' : status >= 400 ? 'data' : 'protocol',status,...errorDetails(body,requested),
@@ -154,7 +164,7 @@ export class WbHttp {
       this.options.onFailure?.(failure);
       if (!write && (status === 429 || status >= 500) && attempt < attempts-1) { await this.pause(wait,signal); continue; }
       throw new WbHttpError(failure);
-      } finally {release?.();}
+      } finally {timeout?.cancel();release?.();}
     }
     throw new AppError('retry_exhausted');
   }

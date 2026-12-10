@@ -5,7 +5,8 @@ import type { SyncQueue, SyncScope } from '../domain/sync.js';
 import type { SourceReader, StateStore, WbReader, WbSender } from './ports.js';
 import { createDispatcher } from './dispatch.js';
 
-export interface SyncDependencies { source:SourceReader;state:StateStore;wb:WbReader|null;sender?:WbSender|null;queue?:SyncQueue;now:()=>Date;createId:()=>string;random?:()=>number; }
+export type SyncEvent={type:'started'|'read_start'|'read_end'|'import_published'|'targets_applied'|'prepared'|'batch_verified'|'finished';run:RunReport};
+export interface SyncDependencies { source:SourceReader;state:StateStore;wb:WbReader|null;sender?:WbSender|null;queue?:SyncQueue;now:()=>Date;createId:()=>string;random?:()=>number;onEvent?:(event:SyncEvent)=>void; }
 export interface SyncOptions {
   path:string;manifestPath:string;warehouseId:number|null;mode:RunMode;trigger:RunTrigger;signal:AbortSignal;catalogRefreshMs:number;
   writesEnabled?:boolean;accountId?:string;sourceMaxAgeMs?:number;batchSize?:number;concurrency?:number;poll?:boolean;reconcile?:boolean;resumeAuth?:boolean;retryPosition?:number;
@@ -28,6 +29,7 @@ export function createSyncOnce(d:SyncDependencies):(o:SyncOptions)=>Promise<RunR
     let snapshot:Snapshot|null=null;let begun=false;let imported=false;let checkedWarehouse=false;
     try{
       d.state.createRun(run);
+      d.onEvent?.({type:'started',run});
       if(enabled&&o.mode==='normal'&&!recovered){d.queue!.recover(d.now().getTime());recovered=true;}
       if(enabled&&o.mode==='normal'&&!o.reconcile)d.queue!.stale(scope,d.now().getTime(),maxAge);
       if(o.mode==='normal'&&d.queue){
@@ -50,10 +52,12 @@ export function createSyncOnce(d:SyncDependencies):(o:SyncOptions)=>Promise<RunR
         if(o.poll!==false){
           d.state.beginImport(run.id);begun=true;
           try{
-            snapshot=await d.source.read(o.path,o.signal,o.manifestPath);
+            d.onEvent?.({type:'read_start',run});
+            try{snapshot=await d.source.read(o.path,o.signal,o.manifestPath);}finally{d.onEvent?.({type:'read_end',run});}
             run.sourceHash=snapshot.hash;run.counts.rows=snapshot.rows;run.counts.barcodes=snapshot.uniqueBarcodes;run.counts.issues=snapshot.issues.length;
             run.source={...sourceInfo(snapshot),outcome:'staging'};run.phase='import';d.state.saveRun(run);
-            run.source.outcome=await d.state.saveImport(run.id,snapshot,o.mode,o.signal);imported=true;
+            run.source.outcome=await d.state.saveImport(run.id,snapshot,o.mode,o.signal,scope);imported=true;
+            d.onEvent?.({type:'import_published',run});
           }catch(error){
             const code=errorCode(error,o.signal);
             const audit=error instanceof ImportFailure?error.audit:snapshot;const info=error instanceof ImportFailure?error.source:run.source??null;
@@ -65,8 +69,8 @@ export function createSyncOnce(d:SyncDependencies):(o:SyncOptions)=>Promise<RunR
             snapshot=null;
           }
         }
-        const published=d.state.loadPublishedSource();const applied=d.queue?.applied(scope);
-        if(!snapshot&&enabled&&published?.manifest&&published.manifest.version!==(applied?.version??0))snapshot=d.state.loadPublishedSnapshot();
+        const published=d.state.loadPublishedSource(scope);const applied=d.queue?.applied(scope);
+        if(!snapshot&&enabled&&published?.manifest&&published.manifest.version!==(applied?.version??0))snapshot=d.state.loadPublishedSnapshot(scope);
         const now=d.now().getTime();
         const sourceFresh=!!snapshot?.manifest && now-Date.parse(snapshot.manifest.generatedAt)<maxAge && Date.parse(snapshot.manifest.generatedAt)<=now;
         const needsPlan=!!snapshot&&(!enabled||o.mode==='dry-run'||!applied||snapshot.manifest!.version>applied.version);
@@ -89,6 +93,7 @@ export function createSyncOnce(d:SyncDependencies):(o:SyncOptions)=>Promise<RunR
           if(enabled&&o.mode==='normal'&&catalog&&warehouse!==null&&sourceFresh){
             d.queue!.apply({scope,source:{version:snapshot.manifest!.version,generatedAt:snapshot.manifest!.generatedAt,importId:published?.runId??run.id,planRunId:run.id},
               targets:plan.targets,complete:plan.issues.length===0,now:d.now().getTime()});
+            d.onEvent?.({type:'targets_applied',run});
           }
           }catch(error){
             const wbError=typeof error==='object'&&error!==null&&'failure' in error || error instanceof AppError&&/^(invalid_json_response|catalog_|warehouse_schema_mismatch|size_schema_mismatch)/.test(error.code);
@@ -102,6 +107,7 @@ export function createSyncOnce(d:SyncDependencies):(o:SyncOptions)=>Promise<RunR
         }
       }
       preparing=false;ownsPreparation=false;
+      d.onEvent?.({type:'prepared',run});
       if(!run.diagnosticsRunId&&run.source?.outcome!=='rejected'&&run.source?.outcome!=='interrupted'){
         const ref=d.queue?.applied(scope)?.planRunId;if(ref)run.diagnosticsRunId=ref;
       }
@@ -112,7 +118,7 @@ export function createSyncOnce(d:SyncDependencies):(o:SyncOptions)=>Promise<RunR
           if(!selected||selected.deliveryType!==1||selected.isDeleting!==false||selected.isProcessing!==false)throw new AppError('warehouse_not_ready');
         }
         run.phase='dispatch';d.state.saveRun(run);
-        const dispatch=createDispatcher({queue:d.queue!,reader:d.wb!,sender:d.sender!,now:d.now,createId:d.createId,...(d.random?{random:d.random}:{})});
+        const dispatch=createDispatcher({queue:d.queue!,reader:d.wb!,sender:d.sender!,now:d.now,createId:d.createId,...(d.random?{random:d.random}:{}),onVerified:()=>d.onEvent?.({type:'batch_verified',run})});
         const counts=await dispatch(scope,o.signal,{batchSize:o.batchSize??1000,concurrency:o.concurrency??4,maxAge,runId:run.id});
         run.counts.accepted=counts.accepted;run.counts.confirmed=counts.confirmed;
       }
@@ -132,6 +138,7 @@ export function createSyncOnce(d:SyncDependencies):(o:SyncOptions)=>Promise<RunR
       if(ownsPreparation)preparing=false;run.finishedAt=d.now().toISOString();run.phase='finished';
       if(d.queue&&scope.account&&scope.warehouse)run.queue=d.queue.summary(scope);
       d.state.saveRun(run);
+      d.onEvent?.({type:'finished',run});
     }
     return run;
   };

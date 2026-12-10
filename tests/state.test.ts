@@ -17,7 +17,7 @@ import { catalogPages } from '../src/diagnostics/wb-simulator.js';
 const silent = () => pino({enabled:false});
 test('new database migrates; reopening keeps history and does not repeat migration',async()=>temporary(async root=>{
   const path=resolve(root,'state.sqlite3');let store=new SqliteStore(path);store.createRun(running());store.close();
-  store=new SqliteStore(path);try{assert.equal(store.listRuns(10).length,1);assert.deepEqual(store.db.prepare('SELECT count(*) AS count FROM schema_migrations').get(),{count:4});}finally{store.close();}
+  store=new SqliteStore(path);try{assert.equal(store.listRuns(10).length,1);assert.deepEqual(store.db.prepare('SELECT count(*) AS count FROM schema_migrations').get(),{count:5});}finally{store.close();}
 }));
 test('failed migration rolls back its DDL and leaves existing data intact',async()=>temporary(async root=>{
   const migrations=resolve(root,'migrations');mkdirSync(migrations);copyFileSync(resolve(MIGRATIONS,'001_initial.sql'),resolve(migrations,'001_initial.sql'));

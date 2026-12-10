@@ -217,6 +217,25 @@ test('HTTP client debug logs omit token and remote bodies before output',async()
     await h.writer.writeBatch(batch(),signal());assert.ok(!output.includes(h.simulator.token));assert.ok(output.includes('wb_response'));
   }finally{await h.close();}
 }));
+test('info HTTP events correlate each response with its request and run context',async()=>temporary(async root=>{
+  let output='';const logger=createLogger({destination:new Writable({write(chunk,_encoding,cb){output+=String(chunk);cb();}})});
+  const h=await wbHarness(root);try{
+    const reader=new ReadOnlyWbClient(h.config,h.simulator.token,{...h.clientOptions,logger,context:()=>({runId:'run-synthetic',sourceVersion:7})});await reader.readWarehouses(signal());
+    const lines=output.trim().split('\n').map(line=>JSON.parse(line) as Record<string,unknown>);const request=lines.find(line=>line['event']==='wb_request')!;const response=lines.find(line=>line['event']==='wb_response')!;
+    assert.ok(request);assert.ok(response);assert.equal(request['runId'],'run-synthetic');assert.equal(request['sourceVersion'],7);assert.equal(response['requestId'],request['requestId']);assert.equal(response['status'],200);assert.ok(Number(response['durationMs'])>=0);assert.ok(!output.includes(h.simulator.token));
+  }finally{await h.close();}
+}));
+test('overlapping bootstrap runs keep distinct log context across a held PUT',async()=>temporary(async root=>{
+  let output='';const logger=createLogger({destination:new Writable({write(chunk,_encoding,cb){output+=String(chunk);cb();}})});
+  const h=await wbHarness(root);const app=createApplication({...h.config,readsEnabled:true,writesEnabled:true,accountId:'log-test',requestsPerMinute:300,burst:20},{token:h.simulator.token,transport:h.simulator.transport,now:h.now,logger});
+  try{
+    const path=csv(root,'баркод;остаток\n00001;8\n');const {ready}=await import('./helpers.js');ready(path,{generatedAt:h.now().toISOString()});h.simulator.seed(1,101,1);
+    h.simulator.enqueue({method:'PUT',path:'/api/v3/stocks/1',apply:true,hold:true});const applied=h.simulator.waitForApply();const first=app.run('normal','cli');await applied;
+    csv(root,'баркод;остаток\n00001;0\n');ready(path,{version:2,generatedAt:h.now().toISOString()});const second=await app.run('normal','timer');h.simulator.releaseHeld();const old=await first;
+    const lines=output.trim().split('\n').map(line=>JSON.parse(line) as Record<string,unknown>);const requests=lines.filter(line=>line['event']==='wb_request');assert.ok(requests.some(line=>line['runId']===old.id));assert.ok(requests.some(line=>line['runId']===second.id));
+    for(const request of requests){assert.ok(request['runId']===old.id||request['runId']===second.id);assert.equal(request['sourceVersion'],request['runId']===old.id?1:2);const response=lines.find(line=>line['event']==='wb_response'&&line['requestId']===request['requestId']);assert.ok(response);assert.equal(response['runId'],request['runId']);assert.equal(response['sourceVersion'],request['sourceVersion']);}
+  }finally{await app.close();await h.close();}
+}));
 test('content limiter is capped at 80/min and burst 5 independently of Marketplace',async()=>temporary(async root=>{
   const h=await wbHarness(root);try{
     let now=0;const waits:number[]=[];

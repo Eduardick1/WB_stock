@@ -22,6 +22,28 @@ import { wbHarness } from './wb-helper.js';
 
 const silent=()=>pino({enabled:false});
 
+test('published but unapplied source never hides the age of the version controlling targets',async()=>temporary(async root=>{
+ const h=await online(root);h.source();const app=h.open();
+ try{
+  await app.run('normal','cli');h.advance(700000);h.source('баркод;остаток\n00001;5\n');
+  h.simulator.enqueue({method:'POST',path:'/content/v2/get/cards/list',status:503});await app.run('normal','cli');
+  const m=await get(app);assert.equal(m.publishedSource?.manifest?.version,2);assert.equal(m.appliedSource?.version,1);assert.ok(m.sourceAgeMs!>=700000);
+  const html=await app.server.inject('/');assert.match(html.body,/Опубликована версия 2/);assert.match(html.body,/Используемая версия: 1/);
+ }finally{await h.cleanup();}
+}));
+
+test('late obsolete match cannot count as a confirmed change or close a newer zero',async()=>temporary(async root=>{
+ const h=await online(root);h.source('баркод;остаток\n00001;8\n');const app=h.open();
+ try{
+  h.simulator.enqueue({method:'PUT',path:'/api/v3/stocks/1',apply:true,hold:true});const applied=h.simulator.waitForApply();const old=app.run('normal','cli');await applied;
+  h.source('баркод;остаток\n00001;0\n');const head=await app.run('normal','timer');const since=(await get(app)).zero.oldestSince;
+  h.simulator.releaseHeld();const obsolete=await old;
+  const m=await get(app);assert.equal(m.latestAttempt?.id,head.id);assert.equal(m.metrics.confirmedChanges,0);assert.equal(m.zero.oldestSince,since);assert.equal(m.zero.count,1);
+  assert.deepEqual(app.state.db.prepare("SELECT verification FROM sync_attempts WHERE run_id=? AND operation='put'").all(obsolete.id),[{verification:'superseded'}]);
+  await app.run('normal','cli');assert.equal((await get(app)).metrics.confirmedChanges,1);assert.equal((await get(app)).zero.count,0);
+ }finally{await h.cleanup();}
+}));
+
 test('manager escapes markup, masks sensitive text and rejects search SQL injection',async()=>temporary(async root=>{
  const app=createApplication(settings(root,{WB_ACCOUNT_ID:scope.account}),{wb:null,logger:silent(),now:()=>new Date(now)});
  try{

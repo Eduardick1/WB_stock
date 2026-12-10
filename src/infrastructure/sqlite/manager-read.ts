@@ -13,7 +13,7 @@ const diagnostics="WITH diagnostics AS (SELECT issue FROM run_issues WHERE run_i
 export class SqliteManagerRead implements ManagerReadPort {
   private readonly db:Database.Database;
   constructor(private readonly store:SqliteStore,private readonly queue:SqliteSyncQueue,private readonly scope:SyncScope,private readonly now:()=>Date,private readonly canWriteWb:boolean){this.db=store.db;}
-  status(){return {canWriteWb:this.canWriteWb,publishedSource:this.store.loadPublishedSource(),runs:this.store.listRuns(50),queue:this.queue.summary(this.scope),positions:this.queue.positions(this.scope,100,0,true)};}
+  status(){return {canWriteWb:this.canWriteWb,publishedSource:this.store.loadPublishedSource(this.scope),runs:this.store.listRuns(50),queue:this.queue.summary(this.scope),positions:this.queue.positions(this.scope,100,0,true)};}
   read(query:ManagerQuery):ManagerSnapshot {
     return this.db.transaction(()=>{
       const s=this.scope;const bindings=[s.account,s.warehouse];
@@ -22,18 +22,20 @@ export class SqliteManagerRead implements ManagerReadPort {
       const latest=newest?parseRun(newest.report):historical?parseRun(historical.report):null;
       const success=this.db.prepare("SELECT report FROM sync_runs WHERE "+scopeSql+" AND "+normalSql+" AND status='completed' AND json_extract(report,'$.complete')=1 AND json_extract(report,'$.finishedAt') IS NOT NULL ORDER BY json_extract(report,'$.finishedAt') DESC,rowid DESC LIMIT 1").get(...bindings) as {report:string}|undefined;
       const metrics=this.metrics(latest);
-      const applied=this.queue.applied(s);const published=this.store.loadPublishedSource();const now=this.now();const timestamp=applied?.generatedAt??published?.manifest?.generatedAt;
+      const applied=this.queue.applied(s);const published=this.store.loadPublishedSource(s);const now=this.now();const timestamp=applied?.generatedAt??published?.manifest?.generatedAt;
       const formed=timestamp?Date.parse(timestamp):NaN;
       const sourceClockError=Number.isFinite(formed)&&formed>now.getTime();
       const age=Number.isFinite(formed)&&!sourceClockError?now.getTime()-formed:null;
       const zero=this.db.prepare("SELECT count(*) count,sum(zero_pending_since IS NULL OR zero_pending_since>?) unknownAge,min(CASE WHEN zero_pending_since<=? THEN zero_pending_since END) oldestSince FROM sync_positions WHERE account=? AND warehouse=? AND amount=0 AND state<>'confirmed'").get(now.getTime(),now.getTime(),...bindings) as {count:number;unknownAge:number|null;oldestSince:number|null};
       const account=this.db.prepare('SELECT error FROM sync_accounts WHERE account=?').get(s.account) as {error:string|null}|undefined;
+      const pending=this.db.prepare("SELECT count(*) count,sum(pending_since IS NULL OR pending_since>?) unknownAge,min(CASE WHEN pending_since<=? THEN pending_since END) oldestSince FROM sync_positions WHERE account=? AND warehouse=? AND state<>'confirmed'").get(now.getTime(),now.getTime(),...bindings) as {count:number;unknownAge:number|null;oldestSince:number|null};
       const historyWhere='('+scopeSql+" OR json_extract(report,'$.scope') IS NULL)";
       const totalRuns=this.count('SELECT count(*) n FROM sync_runs WHERE '+historyWhere,bindings);
       const runs=this.db.prepare('SELECT report FROM sync_runs WHERE '+historyWhere+' ORDER BY started_at DESC,rowid DESC LIMIT 20 OFFSET ?').all(...bindings,(query.runsPage-1)*20) as {report:string}[];
       return {asOf:now.toISOString(),scope:s,canWriteWb:this.canWriteWb,query,latestAttempt:latest,lastSuccess:success?parseRun(success.report):null,
         metrics,publishedSource:published,appliedSource:applied,sourceAgeMs:age,sourceClockError,queue:this.queue.summary(s),accountError:account?.error??null,
         zero:{count:zero.count,unknownAge:zero.unknownAge??0,oldestSince:zero.oldestSince,ageMs:zero.oldestSince===null?null:now.getTime()-zero.oldestSince},
+        pending:{count:pending.count,unknownAge:pending.unknownAge??0,oldestSince:pending.oldestSince,ageMs:pending.oldestSince===null?null:now.getTime()-pending.oldestSince},
         positions:this.positions(query),errors:this.errors(query,latest),runs:{items:runs.map(r=>parseRun(r.report)),total:totalRuns,page:query.runsPage,pageSize:20},legacy:!!latest&&!latest.scope};
     }).deferred();
   }

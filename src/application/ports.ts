@@ -1,4 +1,5 @@
 import type { Audit, Catalog, ImportOutcome, Issue, Observation, PublishedSource, RunMode, RunReport, Snapshot, SourceInfo, StockBatch, Target, WarehouseInfo, WriteAttempt } from '../domain/model.js';
+import type { SyncScope } from '../domain/sync.js';
 
 export interface SourceReader { read(path: string, signal: AbortSignal, manifestPath?: string): Promise<Snapshot>; }
 export interface ManagerReadPort {
@@ -17,10 +18,10 @@ export interface StateStore {
   saveRun(run: RunReport): void;
   saveSnapshot(snapshot: Snapshot): void;
   beginImport(runId: string): void;
-  saveImport(runId: string, snapshot: Snapshot, mode: RunMode, signal: AbortSignal): Promise<ImportOutcome>;
+  saveImport(runId: string, snapshot: Snapshot, mode: RunMode, signal: AbortSignal, scope?:SyncScope): Promise<ImportOutcome>;
   rejectImport(runId: string, code: string, audit: Audit | null, source: SourceInfo | null): Promise<void>;
-  loadPublishedSource(): PublishedSource | null;
-  loadPublishedSnapshot(): Snapshot | null;
+  loadPublishedSource(scope?:SyncScope): PublishedSource | null;
+  loadPublishedSnapshot(scope?:SyncScope): Snapshot | null;
   savePlan(runId: string, targets: readonly Target[], issues: readonly Issue[], signal: AbortSignal): Promise<void>;
   loadCatalog(): Catalog | null;
   saveCatalog(catalog: Catalog, signal: AbortSignal): Promise<void>;

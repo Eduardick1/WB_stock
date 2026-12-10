@@ -8,7 +8,7 @@ function failure(error:unknown):WbFailure {
   if(typeof error==='object'&&error!==null&&'failure' in error)return (error as {failure:WbFailure}).failure;
   return {code:errorCode(error),kind:'protocol'};
 }
-export function createDispatcher(deps:{queue:SyncQueue;reader:WbReader;sender:WbSender;now:()=>Date;createId:()=>string;random?:()=>number}){
+export function createDispatcher(deps:{queue:SyncQueue;reader:WbReader;sender:WbSender;now:()=>Date;createId:()=>string;random?:()=>number;onVerified?:()=>void}){
   return async(scope:SyncScope,signal:AbortSignal,options:{batchSize:number;concurrency:number;maxAge:number;runId?:string})=>{
     const cutoff=deps.now().getTime();const accepted=new Set<number>();const confirmed=new Set<number>();
     const delay=(attempt:number)=>Math.min(30000,1000*2**Math.min(attempt,5))+Math.floor((deps.random??Math.random)()*250);
@@ -17,7 +17,8 @@ export function createDispatcher(deps:{queue:SyncQueue;reader:WbReader;sender:Wb
       try {values=await deps.reader.readStocks(scope.warehouse,claims.map(c=>c.chrtId),signal);}
       catch(error){deps.queue.readFailed(claims,failure(error),deps.now().getTime(),delay(Math.max(...claims.map(c=>c.probes))));return;}
       const map=new Map(values.map(v=>[v.chrtId,v]));
-      for(const c of claims)if(deps.queue.observe(c,map.get(c.chrtId),deps.now().getTime(),delay(c.probes),afterPut))confirmed.add(c.chrtId);
+      for(const id of deps.queue.observeBatch(claims.map(claim=>({claim,value:map.get(claim.chrtId),delay:delay(claim.probes)})),deps.now().getTime(),afterPut))confirmed.add(id);
+      if(afterPut)deps.onVerified?.();
     }
     const workers=Array.from({length:options.concurrency},async()=>{
       for(;;){

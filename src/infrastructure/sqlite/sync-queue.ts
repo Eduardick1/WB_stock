@@ -111,7 +111,7 @@ export class SqliteSyncQueue implements SyncQueue {
       const first=claims[0];if(!first)return false;
       const gate=this.db.prepare<[string],{paused:number;cooldown_until:number}>('SELECT paused,cooldown_until FROM sync_accounts WHERE account=?').get(first.account);
       if(!gate || gate.paused || gate.cooldown_until>now)return false;
-      const published=this.db.prepare<[],{version:number}>("SELECT json_extract(i.source_info,'$.manifest.version') version FROM active_source a JOIN source_imports i ON i.run_id=a.import_id").get();
+      const published=this.db.prepare<[string,number],{version:number}>("SELECT json_extract(i.source_info,'$.manifest.version') version FROM active_source a JOIN source_imports i ON i.run_id=a.import_id WHERE a.account=? AND a.warehouse=?").get(first.account,first.warehouse);
       const scope=this.applied(first);
       if(claims.some(c=>c.cause==='source')&&published&&scope&&published.version>scope.version)return false;
       for(const c of claims){const row=this.current(c);
@@ -144,6 +144,9 @@ export class SqliteSyncQueue implements SyncQueue {
         this.db.prepare('UPDATE sync_positions SET active_attempt=NULL,state=?,next_at=?,error=? WHERE id=? AND active_attempt=?').run(state,now+delay,failure?.code??null,c.id,c.attempt);
       }
     }).immediate();
+  }
+  observeBatch(items:readonly {claim:QueueClaim;value:Observation|undefined;delay:number}[],now:number,afterPut:boolean):number[] {
+    return this.db.transaction(()=>{const confirmed:number[]=[];for(const item of items)if(this.observe(item.claim,item.value,now,item.delay,afterPut))confirmed.push(item.claim.chrtId);return confirmed;}).immediate();
   }
   observe(c:QueueClaim,value:Observation|undefined,now:number,delay:number,afterPut:boolean):boolean {
     let confirmed=false;
