@@ -53,7 +53,7 @@ test('aliases with different amounts quarantine the entire size',async()=>tempor
 test('equal aliases form one target, a missing observation remains unknown',async()=>temporary(async root=>{
   const report=await source.read(csv(root,'баркод;остаток\n00001;3\n00002;3\n'),signal());
   const plan=buildPlan(report,{...catalog,sizes:[{chrtId:101,barcodes:['00001','00002']}]},1,[]);
-  assert.deepEqual(plan.targets,[{warehouseId:1,chrtId:101,amount:3,current:null}]);
+  assert.deepEqual(plan.targets,[{warehouseId:1,chrtId:101,amount:3,current:null,origins:[{barcode:'00001',line:2},{barcode:'00002',line:3}]}]);
 }));
 test('an invalid alias quarantines the size even when another alias is valid',async()=>temporary(async root=>{
   const report=await source.read(csv(root,'баркод;остаток\n00001;3\n00002;unknown\n'),signal());

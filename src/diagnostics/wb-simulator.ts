@@ -9,7 +9,7 @@ import { redact, registerSecret, writeJson } from '../infrastructure/safety.js';
 export const SIMULATOR_TOKEN = 'local-synthetic-wb-token';
 export interface SimFault {
   method: 'GET' | 'POST' | 'PUT'; path: string; status?: number; headers?: Record<string,string>;
-  body?: unknown; raw?: string; drop?: boolean; hold?: boolean; apply?: boolean; ignoreWrite?: boolean;
+  body?: unknown; raw?: string; drop?: boolean; hold?: boolean; apply?: boolean; ignoreWrite?: boolean; applyAfterRelease?: boolean; applyIds?: number[];
 }
 export interface SimRequest { method: string; path: string; body: unknown; authenticated: boolean; contentType: string | undefined; }
 export function catalogPages(catalog: Catalog): unknown[] {
@@ -27,11 +27,11 @@ export function createWbSimulator(options: { token?: string; warehouses?: Wareho
   const warehouses=structuredClone(options.warehouses ?? [{id:1,deliveryType:1,isDeleting:false,isProcessing:false},{id:2,deliveryType:1,isDeleting:false,isProcessing:false}]);
   let pages=structuredClone(options.pages ?? [{cards:[{nmID:11,sizes:[{chrtID:101,skus:['00001','00002']}]}],cursor:{total:1}}]);
   const faults: SimFault[]=[]; const requests: SimRequest[]=[]; const inventory=new Map<string,number>();
-  const events=new EventEmitter();
+  const events=new EventEmitter();const held:(()=>void)[]=[];
   let origin=''; let page=0;
   const key=(warehouse:number,id:number)=>warehouse+':'+id;
-  function respond(reply: import('fastify').FastifyReply, status: number, body: unknown, fault?: SimFault) {
-    if (fault?.hold) { reply.hijack(); return; }
+  function respond(reply: import('fastify').FastifyReply, status: number, body: unknown, fault?: SimFault, onRelease?:()=>void) {
+    if (fault?.hold) { reply.hijack();held.push(()=>{onRelease?.();if(!reply.raw.destroyed){reply.raw.writeHead(fault.status??status,fault.headers);reply.raw.end((fault.status??status)===204?undefined:JSON.stringify(fault.body??body));}});return; }
     if (fault?.drop) { reply.hijack(); reply.raw.destroy(); return; }
     reply.code(fault?.status ?? status);
     for (const [name,value] of Object.entries(fault?.headers ?? {})) reply.header(name,value);
@@ -40,7 +40,7 @@ export function createWbSimulator(options: { token?: string; warehouses?: Wareho
   }
   const handler=async(request:import('fastify').FastifyRequest,reply:import('fastify').FastifyReply)=>{
     const path=request.url; const authenticated=request.headers.authorization === token;
-    requests.push({method:request.method,path,body:redact(request.body),authenticated,contentType:request.headers['content-type']});
+    requests.push({method:request.method,path,body:redact(request.body),authenticated,contentType:request.headers['content-type']});events.emit('request');
     options.logger?.debug({event:'sim_request',method:request.method,path,authenticated});
     if (!authenticated) return reply.code(401).send({code:'Unauthorized',message:'Synthetic token required'});
     const at=faults.findIndex(f=>f.method===request.method&&f.path===path);
@@ -75,19 +75,22 @@ export function createWbSimulator(options: { token?: string; warehouses?: Wareho
         return reply.code(400).send({code:'IncorrectParameter'});
       ids.add(entry['chrtId']);
     }
-    if (!fault?.ignoreWrite) {
-      for (const entry of payload['stocks'] as {chrtId:number;amount:number}[]) inventory.set(key(warehouse,entry.chrtId),entry.amount);
+    const apply=()=>{if (!fault?.ignoreWrite) {
+      for (const entry of payload['stocks'] as {chrtId:number;amount:number}[]) if(!fault?.applyIds||fault.applyIds.includes(entry.chrtId))inventory.set(key(warehouse,entry.chrtId),entry.amount);
       events.emit('applied');
-    }
-    return respond(reply,204,undefined,fault);
+    }};
+    if(!fault?.applyAfterRelease)apply();
+    return respond(reply,204,undefined,fault,fault?.applyAfterRelease?apply:undefined);
   };
   app.get('/api/v3/warehouses',handler); app.post('/content/v2/get/cards/list',handler);
   app.post('/api/v3/stocks/:warehouseId',handler); app.put('/api/v3/stocks/:warehouseId',handler);
   return {
-    requests, token, enqueue:(fault:SimFault)=>faults.push(structuredClone(fault)),
+    requests, token, address:()=>origin, enqueue:(fault:SimFault)=>faults.push(structuredClone(fault)),
     setPages:(value:unknown[])=>{pages=structuredClone(value);page=0;},
     seed:(warehouse:number,id:number,amount:number)=>inventory.set(key(warehouse,id),amount),
     amount:(warehouse:number,id:number)=>inventory.get(key(warehouse,id)),
+    releaseHeld:()=>{const release=held.shift();if(!release)throw new AppError('simulator_no_held_reply');release();},
+    waitForRequests:async(method:string,count:number)=>{while(requests.filter(r=>r.method===method).length<count)await once(events,'request',{signal:AbortSignal.timeout(5000)});},
     waitForApply:async()=>{await once(events,'applied',{signal:AbortSignal.timeout(5000)});},
     start:async()=>{origin=await app.listen({host:'127.0.0.1',port:0});return origin;},
     close:async()=>app.close(),

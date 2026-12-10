@@ -31,6 +31,23 @@ export class RateLimiter {
 export interface WbLimits { content: RateLimiter; marketplace: RateLimiter; }
 export interface WbClientOptions {
   transport?: typeof fetch; pause?: Sleep; now?: () => Date; clock?: () => number; limits?: WbLimits; logger?: Logger;
+  maxReadAttempts?: number;
+  semaphore?: RequestSemaphore;
+  accountGate?: () => boolean;
+  onFailure?: (failure:WbFailure) => void;
+}
+export class RequestSemaphore {
+  private active=0;private waiters:{resolve:()=>void;reject:()=>void;signal:AbortSignal;abort:()=>void}[]=[];
+  constructor(private readonly limit:number){}
+  async acquire(signal:AbortSignal):Promise<()=>void>{
+    abortIfNeeded(signal);
+    if(this.active>=this.limit)await new Promise<void>((resolve,reject)=>{
+      const waiter={resolve,reject:()=>reject(new AppError('interrupted')),signal,abort:()=>{}};
+      waiter.abort=()=>{this.waiters=this.waiters.filter(w=>w!==waiter);waiter.reject();};
+      signal.addEventListener('abort',waiter.abort,{once:true});this.waiters.push(waiter);
+    });else this.active++;
+    let released=false;return ()=>{if(released)return;released=true;const next=this.waiters.shift();if(next){next.signal.removeEventListener('abort',next.abort);next.resolve();}else this.active--;};
+  }
 }
 export class WbHttpError extends AppError {
   constructor(readonly failure: WbFailure) { super(failure.code); }
@@ -80,7 +97,7 @@ export class WbHttp {
     registerSecret(token); this.transport = options.transport ?? fetch; this.pause = options.pause ?? sleep; this.now = options.now ?? (() => new Date());
     this.limits = options.limits ?? { content: new RateLimiter(Math.min(settings.requestsPerMinute,80),Math.min(settings.burst,5),options.clock,this.pause), marketplace: new RateLimiter(settings.requestsPerMinute,settings.burst,options.clock,this.pause) };
   }
-  async request(method: string, category: ApiCategory, path: string, payload: unknown, signal: AbortSignal): Promise<unknown> {
+  async request(method: string, category: ApiCategory, path: string, payload: unknown, signal: AbortSignal,beforeSend?:()=>boolean): Promise<unknown> {
     const write = method === 'PUT' && category === 'marketplace' && this.settings.warehouseId !== null && path === '/api/v3/stocks/' + this.settings.warehouseId;
     if (!readAllowed(method,category,path) && !(this.capability === 'stock-write' && write)) throw new AppError('request_not_in_allowlist');
     if (write) {
@@ -94,8 +111,14 @@ export class WbHttp {
     }
     const limiter = category === 'content' ? this.limits.content : this.limits.marketplace;
     const encoded = payload === undefined ? undefined : JSON.stringify(payload);
-    for (let attempt = 0; attempt < (write ? 1 : 5); attempt++) {
+    const attempts=write?1:this.options.maxReadAttempts??5;
+    for (let attempt = 0; attempt < attempts; attempt++) {
+      const release=await this.options.semaphore?.acquire(signal);
+      try {
+      if(this.options.accountGate && !this.options.accountGate())throw new AppError('account_paused');
       await limiter.acquire(signal); abortIfNeeded(signal);
+      if(this.options.accountGate && !this.options.accountGate())throw new AppError('account_paused');
+      if(beforeSend && !beforeSend())throw new AppError('superseded');
       let response: Response;
       const requestSignal = AbortSignal.any([signal, AbortSignal.timeout(this.settings.requestTimeoutMs)]);
       try {
@@ -104,7 +127,7 @@ export class WbHttp {
           headers:{ Authorization:this.token,'Content-Type':'application/json' }, ...(encoded === undefined ? {} : {body:encoded}),signal:requestSignal });
       } catch {
         abortIfNeeded(signal);
-        if (write || attempt === 4) throw new WbHttpError({code:'network_error',kind:'temporary'});
+        if (write || attempt === attempts-1) throw new WbHttpError({code:'network_error',kind:'temporary'});
         await this.pause(1000 * 2 ** attempt + Math.floor(Math.random()*250),signal); continue;
       }
       this.options.logger?.debug({event:'wb_response',method,path,status:response.status,attempt:attempt+1});
@@ -115,21 +138,23 @@ export class WbHttp {
         catch(error) {
           abortIfNeeded(signal);
           if (!requestSignal.aborted && !(error instanceof AppError && error.code === 'response_read_failed')) throw error;
-          if (attempt === 4) throw new WbHttpError({code:'network_error',kind:'temporary'});
+          if (attempt === attempts-1) throw new WbHttpError({code:'network_error',kind:'temporary'});
           await this.pause(1000 * 2 ** attempt + Math.floor(Math.random()*250),signal); continue;
         }
       }
       const status = response.status;
       let serverDelay = 0;
       try { if (status === 429 || status >= 500) serverDelay = retryDelay(response.headers,this.now()); }
-      catch (error) { await response.body?.cancel(); throw new WbHttpError({code:error instanceof AppError?error.code:'retry_delay_out_of_range',kind:status===429?'rate_limit':'temporary',status}); }
+      catch (error) { await response.body?.cancel();const failure:WbFailure={code:error instanceof AppError?error.code:'retry_delay_out_of_range',kind:status===429?'rate_limit':'temporary',status};this.options.onFailure?.(failure);throw new WbHttpError(failure); }
       const wait = Math.max(serverDelay,1000 * 2 ** attempt) + Math.floor(Math.random()*250);
       if (status === 429) limiter.cooldown(wait);
       const body = await jsonBody(response,requestSignal).catch(() => undefined);
       const failure: WbFailure = { code:'http_' + status,kind:status === 401 || status === 403 ? 'auth' : status === 429 ? 'rate_limit' : status >= 500 ? 'temporary' : status >= 400 ? 'data' : 'protocol',status,...errorDetails(body,requested),
         ...(status === 429 ? {retryAt:new Date(this.now().getTime()+wait).toISOString()} : {}) };
-      if (!write && (status === 429 || status >= 500) && attempt < 4) { await this.pause(wait,signal); continue; }
+      this.options.onFailure?.(failure);
+      if (!write && (status === 429 || status >= 500) && attempt < attempts-1) { await this.pause(wait,signal); continue; }
       throw new WbHttpError(failure);
+      } finally {release?.();}
     }
     throw new AppError('retry_exhausted');
   }

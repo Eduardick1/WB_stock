@@ -1,4 +1,4 @@
-import type { Audit, Catalog, Observation, Plan } from './model.js';
+import type { Audit, Catalog, Observation, Plan,Origin } from './model.js';
 import { safeIdentifier } from './inventory.js';
 import { issue } from './issues.js';
 
@@ -13,6 +13,7 @@ export function buildPlan(audit: Audit, catalog: Catalog | null, warehouseId: nu
   }
   const amounts = new Map<number, Set<number>>();
   const sourceLines = new Map<number, number[]>();
+  const origins=new Map<number,Origin[]>();
   const quarantinedSizes = new Set<number>();
   for (const barcode of audit.quarantinedBarcodes) for (const id of aliases.get(barcode) ?? []) quarantinedSizes.add(id);
   for (const entry of audit.entries) {
@@ -26,16 +27,20 @@ export function buildPlan(audit: Audit, catalog: Catalog | null, warehouseId: nu
     if (id === undefined) continue;
     const values = amounts.get(id) ?? new Set<number>(); values.add(entry.amount); amounts.set(id, values);
     const lines = sourceLines.get(id) ?? []; for (const line of entry.lines) lines.push(line); sourceLines.set(id, lines);
+    const refs=origins.get(id)??[];for(const line of entry.lines)refs.push({barcode:entry.barcode,line});origins.set(id,refs);
   }
   const current = new Map(observations.map(o => [o.chrtId, o.amount]));
   for (const [chrtId, values] of amounts) {
     if (quarantinedSizes.has(chrtId) || values.size !== 1) {
-      const lines = sourceLines.get(chrtId) ?? [];
-      for (const line of lines) plan.issues.push(issue(quarantinedSizes.has(chrtId) ? 'size_has_quarantined_alias' : 'size_alias_conflict', { line }));
+      for (const ref of origins.get(chrtId)??[]) plan.issues.push(issue(quarantinedSizes.has(chrtId) ? 'size_has_quarantined_alias' : 'size_alias_conflict', { line:ref.line,barcode:safeIdentifier(ref.barcode) }));
       continue;
     }
     const amount = values.values().next().value;
-    if (amount !== undefined) plan.targets.push({ warehouseId, chrtId, amount, current: current.get(chrtId) ?? null });
+    if(amount!==undefined&&amount>100000){
+      for(const ref of origins.get(chrtId)??[])plan.issues.push(issue('wb_quantity_out_of_range',{line:ref.line,barcode:safeIdentifier(ref.barcode)}));
+      continue;
+    }
+    if (amount !== undefined) plan.targets.push({ warehouseId, chrtId, amount, current: current.get(chrtId) ?? null,origins:origins.get(chrtId)??[] });
   }
   plan.targets.sort((a, b) => a.amount - b.amount || a.chrtId - b.chrtId);
   // Neither absence in a partial CSV nor a missing WB observation generates a zero.

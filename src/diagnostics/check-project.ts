@@ -115,10 +115,10 @@ export function main(): number {
   const dockerRules = readFileSync(resolve(ROOT,'.dockerignore'),'utf8').split(/\r?\n/);
   const rules = ['.local','**/data.md','**/data(1).md','**/.env.*','!.env.example','**/*.db','**/*.log'].every(p => dockerRules.includes(p));
   checks['docker_static_rules'] = { ok:rules,evidence:'required_patterns_only_not_engine' }; ok &&= rules;
-  const features: Record<string,string> = { contract:'offline_examples_available',sync:'read_only_blocked',fluid:'server_html_available' };
+  const features: Record<string,string> = { contract:'offline_examples_available',sync:'durable_queue_opt_in_default_off',fluid:'server_html_available' };
   const report: Record<string,unknown> = { status:ok?'ok':'failed',checks,features }; let code = ok?0:1;
   const feature = args.values.feature;
-  if (feature) { report['requested_feature'] = features[feature] ?? 'unknown'; if (ok && feature === 'sync') code=2; else if (!features[feature]) code=1; }
+  if (feature) { report['requested_feature'] = features[feature] ?? 'unknown'; if (!features[feature]) code=1; }
   if (args.values['docker-context']) { const status=dockerContext(); report['docker_context']=status; if(code===0 && status!=='passed') code=status==='unavailable'?2:1; }
   writeJson(report); return code;
 }

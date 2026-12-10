@@ -10,6 +10,7 @@ export interface Settings {
   root: string; csvPath: string; manifestPath: string; dbPath: string; tokenFile: string; urls: Record<ApiCategory, string>;
   warehouseId: number | null; readsEnabled: boolean; intervalMs: number; catalogRefreshMs: number; host: string; port: number;
   requestsPerMinute: number; burst: number; concurrency: number; batchSize: number; requestTimeoutMs: number; shutdownMs: number;
+  writesEnabled: boolean; accountId: string; sourceMaxAgeMs: number;
 }
 export function readEnvFile(path: string): Record<string, string> {
   let text: string;
@@ -65,9 +66,14 @@ export function loadSettings(options: { envFile?: string | false; environ?: Node
   const rawReads = values['WB_READS_ENABLED'] ?? 'false';
   if (!['true', 'false'].includes(rawReads)) throw new AppError('invalid_wb_reads_enabled');
   const readsEnabled = options.online === true || rawReads === 'true';
+  const rawWrites=values['WB_WRITES_ENABLED']??'false';
+  if(!['true','false'].includes(rawWrites))throw new AppError('invalid_wb_writes_enabled');
+  const writesEnabled=rawWrites==='true';const accountId=values['WB_ACCOUNT_ID']?.trim()??'';
+  if(writesEnabled&&(!accountId||!readsEnabled||warehouseId===null))throw new AppError('writes_require_account_warehouse_and_reads');
+  if(accountId&&!/^[a-zA-Z0-9_-]{1,80}$/.test(accountId))throw new AppError('invalid_wb_account_id');
   if (readsEnabled && warehouseId === null) throw new AppError('warehouse_id_required_for_online_probe');
   const urls = Object.fromEntries(Object.entries(API_URLS).map(([category, fallback]) => [category, validateUrl(category as ApiCategory, values[`WB_${category.toUpperCase()}_BASE_URL`] ?? fallback)])) as Record<ApiCategory, string>;
-  return { root, csvPath: csv, manifestPath, dbPath, tokenFile, urls, warehouseId, readsEnabled,
+  return { root, csvPath: csv, manifestPath, dbPath, tokenFile, urls, warehouseId, readsEnabled,writesEnabled,accountId,sourceMaxAgeMs:3600000,
     intervalMs: integer('SYNC_INTERVAL_SECONDS', 60, 1, 86400) * 1000,
     catalogRefreshMs: integer('CATALOG_REFRESH_SECONDS', 600, 1, 86400) * 1000,
     host: values['HTTP_HOST'] || '127.0.0.1', port: integer('HTTP_PORT', 3000, 0, 65535),

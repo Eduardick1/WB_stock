@@ -16,6 +16,8 @@
     "start": "node dist/src/main.js serve",
     "presync": "npm run build",
     "sync": "node dist/src/main.js sync",
+    "prereconcile": "npm run build",
+    "reconcile": "node dist/src/main.js reconcile",
     "db:migrate": "npm run build && node dist/src/main.js migrate",
     "test": "npm run build && node --test \"dist/tests/*.test.js\"",
     "smoke": "npm run build && node --test dist/tests/lifecycle.test.js",

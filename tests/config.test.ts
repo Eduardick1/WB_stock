@@ -6,6 +6,14 @@ import { loadSettings, readEnvFile } from '../src/infrastructure/config.js';
 import { loadToken, redact } from '../src/infrastructure/safety.js';
 import { temporary, syntheticToken } from './helpers.js';
 
+test('write configuration requires explicit account, warehouse and read capability',async()=>temporary(async root=>{
+  for(const extra of [{WB_WRITES_ENABLED:'perhaps'},{WB_WRITES_ENABLED:'true'},{WB_WRITES_ENABLED:'true',WB_READS_ENABLED:'true',WB_WAREHOUSE_ID:'1'},{WB_WRITES_ENABLED:'true',WB_READS_ENABLED:'true',WB_WAREHOUSE_ID:'1',WB_ACCOUNT_ID:'bad account'}])
+    assert.throws(()=>loadSettings({root,environ:{STOCKS_CSV_PATH:'input.csv',...extra}}));
+  assert.equal(loadSettings({root,environ:{STOCKS_CSV_PATH:'input.csv'}}).writesEnabled,false);
+  const valid=loadSettings({root,environ:{STOCKS_CSV_PATH:'input.csv',WB_WRITES_ENABLED:'true',WB_READS_ENABLED:'true',WB_WAREHOUSE_ID:'1',WB_ACCOUNT_ID:'account-1'}});
+  assert.equal(valid.writesEnabled,true);assert.equal(valid.sourceMaxAgeMs,3600000);assert.equal(existsSync(resolve(root,'.local')),false);
+}));
+
 test('no fixture fallback or guessed warehouse',async()=>temporary(async root=>{
   assert.throws(()=>loadSettings({root,environ:{}}),/stocks_csv_path_required/);
   assert.throws(()=>loadSettings({root,environ:{STOCKS_CSV_PATH:'tests/fixtures/source/stocks.csv'}}),/test_fixture_is_not_a_working_source/);

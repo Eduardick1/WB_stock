@@ -6,9 +6,9 @@ import type { Audit, Catalog, ImportOutcome, Issue, PublishedSource, RunMode, Ru
 import { issue } from '../../domain/issues.js';
 import { migrate, MIGRATIONS } from './migrate.js';
 
-function parseRun(text: string): RunReport {
+export function parseRun(text: string): RunReport {
   let value: unknown; try { value = JSON.parse(text); } catch { throw new AppError('invalid_stored_run'); }
-  if (!isRecord(value) || typeof value['id'] !== 'string' || !['running','preview','blocked','failed','interrupted'].includes(String(value['status']))
+  if (!isRecord(value) || typeof value['id'] !== 'string' || !['running','preview','blocked','failed','interrupted','completed','pending','partial'].includes(String(value['status']))
       || !['normal','dry-run'].includes(String(value['mode'])) || !['cli','timer'].includes(String(value['trigger']))
       || typeof value['phase'] !== 'string' || typeof value['complete'] !== 'boolean' || typeof value['startedAt'] !== 'string'
       || !(value['finishedAt'] === null || typeof value['finishedAt'] === 'string') || !(value['sourceHash'] === null || typeof value['sourceHash'] === 'string')
@@ -37,6 +37,16 @@ export class SqliteStore implements StateStore {
     if (!row) return null;
     return { ...(JSON.parse(row.source_info) as SourceInfo), runId: row.run_id, entriesImportId: row.entries_import_id };
   }
+  loadPublishedSnapshot(): Snapshot | null {
+    const source=this.loadPublishedSource();if(!source || !source.hash || !source.fileModifiedAt)return null;
+    const record=this.db.prepare<[string],{audit_summary:string}>('SELECT audit_summary FROM source_imports WHERE run_id=?').get(source.runId);
+    if(!record)return null;
+    const audit=JSON.parse(record.audit_summary) as Audit & {partial?:boolean};
+    if(audit.partial && !Array.isArray(audit.quarantinedBarcodes))return null; // Old partial generations lack reliable alias lineage.
+    const rows=this.db.prepare<[string],{barcode:string;amount:number;source_lines:string}>('SELECT barcode,amount,source_lines FROM import_entries WHERE import_id=?').all(source.entriesImportId);
+    return {...audit,...source,hash:source.hash,fileModifiedAt:source.fileModifiedAt,quarantinedBarcodes:audit.quarantinedBarcodes??[],
+      entries:rows.map(r=>({barcode:r.barcode,amount:r.amount,lines:JSON.parse(r.source_lines) as number[]})),issues:this.listIssues(source.runId,Number.MAX_SAFE_INTEGER)};
+  }
   private async saveIssues(id: string, issues: readonly Issue[]): Promise<void> {
     this.db.prepare('DELETE FROM run_issues WHERE run_id=?').run(id);
     const statement = this.db.prepare('INSERT INTO run_issues VALUES (?,?,?)');
@@ -46,7 +56,7 @@ export class SqliteStore implements StateStore {
     }
   }
   private importSummary(audit: Audit): string {
-    return JSON.stringify({ rows: audit.rows, uniqueBarcodes: audit.uniqueBarcodes, quantities: audit.quantities, candidates: audit.entries.length, partial: audit.issues.length > 0, duplicates: audit.duplicates });
+    return JSON.stringify({ rows: audit.rows, uniqueBarcodes: audit.uniqueBarcodes, quantities: audit.quantities, candidates: audit.entries.length, partial: audit.issues.length > 0, duplicates: audit.duplicates,quarantinedBarcodes:audit.quarantinedBarcodes });
   }
   async saveImport(id: string, snapshot: Snapshot, mode: RunMode, signal: AbortSignal): Promise<ImportOutcome> {
     const manifest = snapshot.manifest;
@@ -135,6 +145,7 @@ export class SqliteStore implements StateStore {
     } catch (error) { this.db.prepare('DELETE FROM catalog_generations WHERE id=? AND active=0').run(generation); throw error; }
   }
   listRuns(limit: number, offset = 0): RunReport[] { return this.db.prepare<[number, number], { report: string }>('SELECT report FROM sync_runs ORDER BY started_at DESC,id DESC LIMIT ? OFFSET ?').all(limit, offset).map(r => parseRun(r.report)); }
+  hasInputIssues(id:string):boolean{return !!this.db.prepare("SELECT 1 FROM run_issues WHERE run_id=? AND coalesce(json_extract(issue,'$.stage'),'input')<>'wb' LIMIT 1").get(id);}
   listIssues(id: string, limit: number, offset = 0): Issue[] {
     return this.db.prepare<[string, number, number], { issue: string }>('SELECT issue FROM run_issues WHERE run_id=? ORDER BY ordinal LIMIT ? OFFSET ?').all(id, limit, offset).map(row => {
       const value: unknown = JSON.parse(row.issue); if (!isRecord(value) || typeof value['code'] !== 'string') throw new AppError('invalid_stored_issue'); return value as unknown as Issue;

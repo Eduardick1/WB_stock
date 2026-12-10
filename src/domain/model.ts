@@ -9,7 +9,7 @@ export function abortIfNeeded(signal: AbortSignal): void { if (signal.aborted) t
 export function errorCode(error: unknown, signal?: AbortSignal): string {
   return signal?.aborted ? 'interrupted' : error instanceof AppError ? error.code : 'internal_error';
 }
-export interface Issue { code: string; message?: string; line?: number; lines?: number[]; barcode?: string; }
+export interface Issue { code: string; message?: string; line?: number; lines?: number[]; barcode?: string; chrtId?:number; stage?:'wb'; rejected?:boolean; sourceVersion?:number; }
 export interface Entry { barcode: string; amount: number; lines: number[]; }
 export type QuantityKind = 'positive' | 'zero' | 'negative' | 'fractional' | 'non_numeric' | 'empty' | 'out_of_range';
 export interface Duplicate { barcode: string; lines: number[]; amounts: (number | null)[]; conflict: boolean; }
@@ -43,14 +43,18 @@ export interface WriteAttempt {
   verification: 'matched' | 'mismatch' | 'unavailable' | 'not_requested';
   observations: Observation[]; error?: WbFailure; verificationError?: WbFailure;
 }
-export interface Target { warehouseId: number; chrtId: number; amount: number; current: number | null; }
+export interface Origin { barcode:string; line:number; }
+export interface Target { warehouseId: number; chrtId: number; amount: number; current: number | null; origins?:Origin[]; }
 export interface Plan { targets: Target[]; issues: Issue[]; reasons: string[]; }
-export type RunStatus = 'running' | 'preview' | 'blocked' | 'failed' | 'interrupted';
+export type RunStatus = 'running' | 'preview' | 'blocked' | 'failed' | 'interrupted' | 'completed' | 'pending' | 'partial';
 export type RunMode = 'normal' | 'dry-run';
 export type RunTrigger = 'cli' | 'timer';
 export interface RunReport {
+  scope?:import('./sync.js').SyncScope; metricsVersion?:1; diagnosticsRunId?:string;
   id: string; mode: RunMode; trigger: RunTrigger; status: RunStatus; phase: string;
   complete: boolean; startedAt: string; finishedAt: string | null; sourceHash: string | null;
   source?: ImportReport;
+  queue?: import('./sync.js').QueueSummary;
+  kind?: 'sync' | 'reconcile';
   reasons: string[]; counts: { rows: number; barcodes: number; mappedSizes: number; plannedPairs: number; issues: number; accepted: number; confirmed: number };
 }
