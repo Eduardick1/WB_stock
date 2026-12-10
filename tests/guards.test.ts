@@ -3,12 +3,21 @@ import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createHash } from 'node:crypto';
-import { checkSources,checkSourceFilters,checkGitPatterns,command } from '../src/diagnostics/check-project.js';
+import { checkSources,checkSourceFilters,checkSourceBlobs,checkGitPatterns,command } from '../src/diagnostics/check-project.js';
 import { ROOT } from '../src/infrastructure/config.js';
 import { escapeHtml } from '../src/delivery/html.js';
 import { temporary } from './helpers.js';
 
-test('canonical sources and their Git filters preserve original bytes',()=>{assert.ok(checkSources());assert.ok(checkSourceFilters());});
+test('canonical sources and their Git filters preserve original bytes',()=>{assert.ok(checkSources());assert.ok(checkSourceFilters());assert.ok(checkSourceBlobs());});
+test('Git blob guard catches a normalized HEAD even after the correct source has been staged',async()=>temporary(async root=>{
+  const dir=resolve(root,'docs/source');mkdirSync(dir,{recursive:true});const path=resolve(dir,'fixture.csv');const canonical=Buffer.from('header\r\nvalue\r\n');
+  writeFileSync(resolve(dir,'manifest.json'),JSON.stringify({files:[{path:'docs/source/fixture.csv',sha256:createHash('sha256').update(canonical).digest('hex')}]}));
+  writeFileSync(resolve(root,'.gitattributes'),'docs/source/fixture.csv -text\n');writeFileSync(path,'header\nvalue\n');
+  for(const args of [['init','--quiet'],['config','user.name','Synthetic Test'],['config','user.email','synthetic@example.invalid'],['add','.'],['commit','--quiet','-m','synthetic fixture']])assert.equal(command('git',args,root).code,0);
+  writeFileSync(path,canonical);assert.equal(checkSources(root),true);assert.equal(checkSourceFilters(root),true);assert.equal(checkSourceBlobs(root),false);
+  assert.equal(command('git',['add','--renormalize','.'],root).code,0);assert.equal(checkSourceBlobs(root),false);
+  assert.equal(command('git',['commit','--quiet','-m','preserve original bytes'],root).code,0);assert.equal(checkSourceBlobs(root),true);
+}));
 test('Git canaries exclude private paths while keeping public sources',()=>assert.ok(checkGitPatterns()));
 test('source modification is detected without overwriting it',async()=>temporary(async root=>{
   mkdirSync(resolve(root,'docs/source'),{recursive:true});const path=resolve(root,'docs/source/brief.md');writeFileSync(path,'changed');writeFileSync(resolve(root,'docs/source/manifest.json'),JSON.stringify({files:[{path:'docs/source/brief.md',sha256:createHash('sha256').update('original').digest('hex')}]}));

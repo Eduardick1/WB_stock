@@ -7,11 +7,12 @@ import { writeFileSync, existsSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 import { ROOT } from '../src/infrastructure/config.js';
 import { SqliteStore } from '../src/infrastructure/sqlite/store.js';
+import { SqliteSyncQueue } from '../src/infrastructure/sqlite/sync-queue.js';
 import { isRecord } from '../src/domain/model.js';
 import { temporary, csv, cli, catalog } from './helpers.js';
 
 async function start(root:string,slow=false){
-  const child=fork(resolve(ROOT,'dist/tests/server-child.js'),[],{cwd:ROOT,silent:true,windowsHide:true,env:{...process.env,STOCKS_CSV_PATH:resolve(root,'input.csv'),STATE_DB_PATH:resolve(root,'state.sqlite3'),WB_WAREHOUSE_ID:'1',WB_READS_ENABLED:'false',HTTP_HOST:'127.0.0.1',HTTP_PORT:'0',SHUTDOWN_TIMEOUT_MS:'10',SYNC_INTERVAL_SECONDS:'60',TEST_SLOW_SOURCE:String(slow)}});
+  const child=fork(resolve(ROOT,'dist/tests/server-child.js'),[],{cwd:ROOT,silent:true,windowsHide:true,env:{...process.env,STOCKS_CSV_PATH:resolve(root,'input.csv'),STOCKS_MANIFEST_PATH:resolve(root,'input.csv.ready.json'),STATE_DB_PATH:resolve(root,'state.sqlite3'),WB_ACCOUNT_ID:'test-account',WB_WAREHOUSE_ID:'1',WB_READS_ENABLED:'false',WB_WRITES_ENABLED:'false',HTTP_HOST:'127.0.0.1',HTTP_PORT:'0',SHUTDOWN_TIMEOUT_MS:'10',SYNC_INTERVAL_SECONDS:'60',TEST_SLOW_SOURCE:String(slow)}});
   child.stdout?.resume();child.stderr?.resume();
   const timeout=AbortSignal.timeout(10000);const [message]=await once(child,'message',{signal:timeout});
   if(!isRecord(message)||message['type']!=='ready'||typeof message['address']!=='string'){child.kill();throw new Error('test_child_not_ready');}
@@ -34,7 +35,7 @@ test('clean server start, health, HTML and restart with the same database',async
   const state=new SqliteStore(resolve(root,'state.sqlite3'));try{assert.ok(state.listRuns(10).length>=2);}finally{state.close();}
 }));
 test('both one-shot modes exit explicitly and release database ownership',async()=>temporary(async root=>{
-  csv(root);const state=new SqliteStore(resolve(root,'state.sqlite3'));await state.saveCatalog(catalog,new AbortController().signal);state.close();
+  csv(root);const state=new SqliteStore(resolve(root,'state.sqlite3'));new SqliteSyncQueue(state.db).bindAccount('test-account');await state.saveCatalog(catalog,new AbortController().signal);state.close();
   const preview=await cli(root,['sync','--once','--dry-run']);assert.equal(preview.code,0);assert.ok(preview.output.includes('"status":"preview"'));
   const normal=await cli(root,['sync','--once']);assert.equal(normal.code,2);assert.ok(normal.output.includes('"status":"blocked"'));assert.equal(preview.stderr,'');assert.equal(normal.stderr,'');
 }));

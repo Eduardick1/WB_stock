@@ -38,7 +38,7 @@ export function cli(root: string, args: readonly string[], extra: NodeJS.Process
   const clean = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(WB_|STOCKS_|STATE_|SYNC_|HTTP_|SHUTDOWN_)/.test(key)));
   return new Promise(resolveResult => {
     execFile(process.execPath,[resolve(ROOT,'dist/src/main.js'),...args], { cwd:ROOT,windowsHide:true,timeout:20000,
-      env:{...clean,STOCKS_CSV_PATH:resolve(root,'input.csv'),STATE_DB_PATH:resolve(root,'state.sqlite3'),WB_WAREHOUSE_ID:'1',WB_READS_ENABLED:'false',...extra} },
+      env:{...clean,STOCKS_CSV_PATH:resolve(root,'input.csv'),STOCKS_MANIFEST_PATH:resolve(root,'input.csv.ready.json'),STATE_DB_PATH:resolve(root,'state.sqlite3'),WB_ACCOUNT_ID:'test-account',WB_WAREHOUSE_ID:'1',WB_READS_ENABLED:'false',WB_WRITES_ENABLED:'false',...extra} },
     (error,stdout,stderr) => resolveResult({ code:error && typeof error.code === 'number' ? error.code : error?1:0,output:stdout,stderr }));
   });
 }

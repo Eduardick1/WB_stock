@@ -17,6 +17,11 @@ if($LASTEXITCODE -ne 0){throw 'remote_cleanup_failed'}
 if($LASTEXITCODE -ne 0){throw 'git_fsck_failed'}
 $actual=(& git -C $candidateRoot rev-parse HEAD).Trim()
 if($actual -ne $rcSha){throw 'head_mismatch'}
+$rcManifest=Get-Content -LiteralPath (Join-Path $candidateRoot 'docs/source/manifest.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+foreach($rcSource in $rcManifest.files){
+  $rcSourceHash=(Get-FileHash -LiteralPath (Join-Path $candidateRoot $rcSource.path) -Algorithm SHA256).Hash.ToLowerInvariant()
+  if($rcSourceHash -ne $rcSource.sha256){throw 'canonical_archive_bytes_mismatch'}
+}
 & node (Join-Path $candidateRoot 'scripts/audit-repository.mjs') --root $candidateRoot --private (Join-Path $repoRoot '.local/secrets/wb-token.md') --out (Join-Path $rcDestination 'audit-before-zip.json')
 if($LASTEXITCODE -ne 0){throw 'repository_audit_failed'}
 $rcZip=Join-Path $rcDestination ('wb-stock-sync-'+$rcSha+'.zip')

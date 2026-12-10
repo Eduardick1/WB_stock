@@ -1,4 +1,4 @@
 * text=auto eol=lf
 # Canonical inputs must retain their original bytes, including line endings.
 docs/source/brief.md -text
-tests/fixtures/source/stocks.csv -text
+tests/fixtures/source/stocks.csv -text whitespace=cr-at-eol

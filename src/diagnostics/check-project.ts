@@ -40,6 +40,11 @@ export function checkSourceFilters(root = ROOT): boolean {
     return raw.code === 0 && filtered.code === 0 && raw.output === filtered.output;
   });
 }
+export function checkSourceBlobs(root = ROOT): boolean {
+  return manifest(root).every(file => [':'+file.path,'HEAD:'+file.path].every(ref=>{
+    try {const bytes=execFileSync('git',['show',ref],{cwd:root,windowsHide:true,stdio:['ignore','pipe','pipe']});return createHash('sha256').update(bytes).digest('hex')===file.sha256;}catch{return false;}
+  }));
+}
 export function checkGitPatterns(root = ROOT): boolean {
   return inTemporary(path => {
     copyFileSync(resolve(root, '.gitignore'), resolve(path, '.gitignore'));
@@ -109,7 +114,7 @@ export function dockerContext(root = ROOT): string {
 export function main(): number {
   const args = parseArgs({options:{ feature:{type:'string'},'docker-context':{type:'boolean'} }});
   const checks: Record<string, unknown> = {}; let ok = true;
-  const operations = { sources: checkSources, source_git_filters: checkSourceFilters, git_ignore_canaries: checkGitPatterns, public_files_and_git_history: checkPublicFiles, skill_frontmatter: checkSkills, local_links: checkLinks };
+  const operations = { sources: checkSources, source_git_filters: checkSourceFilters, source_git_blobs:checkSourceBlobs, git_ignore_canaries: checkGitPatterns, public_files_and_git_history: checkPublicFiles, skill_frontmatter: checkSkills, local_links: checkLinks };
   for (const [name, action] of Object.entries(operations)) { let passed = false; try { passed = action(); } catch { /* report only a fixed status */ } checks[name] = { ok: passed }; ok &&= passed; }
   const access = checkPrivateAccess(resolve(ROOT,'.local/secrets/wb-token.md')); checks['private_file_access'] = access; ok &&= access.ok;
   const dockerRules = readFileSync(resolve(ROOT,'.dockerignore'),'utf8').split(/\r?\n/);
